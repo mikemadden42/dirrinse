@@ -32,7 +32,11 @@ struct FilePath: CustomStringConvertible {
     }
 
     var parent: FilePath {
-        guard let slash = bytes.lastIndex(of: 47) else { return FilePath(".") }
+        // A trailing slash names the directory itself, not its parent.
+        guard let end = bytes.lastIndex(where: { $0 != 47 }) else {
+            return FilePath(bytes.isEmpty ? "." : "/")
+        }
+        guard let slash = bytes[...end].lastIndex(of: 47) else { return FilePath(".") }
         return FilePath(slash == 0 ? [47] : Array(bytes[..<slash]))
     }
 
@@ -49,15 +53,32 @@ struct FilePath: CustomStringConvertible {
         return info
     }
 
-    func createDirectory() throws {
+    func createDirectory(syncParent: (FilePath) throws -> Void = syncDirectory) throws {
         do {
             try withCString { try check(mkdir($0, 0o777)) }
         } catch let error as SystemError where error.code == ENOENT {
-            try parent.createDirectory()
-            try createDirectory()
+            try parent.createDirectory(syncParent: syncParent)
+            try createDirectory(syncParent: syncParent)
+            return
         } catch let error as SystemError where error.code == EEXIST {
             let info = try metadata(followLinks: true)
             guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else { throw error }
+            return
+        }
+
+        // Persist the entry in its containing directory before any move can
+        // delete a source on another filesystem.
+        let created = try? metadata()
+        do {
+            try syncParent(parent)
+        } catch {
+            // Roll back an empty directory we just created so a later retry
+            // must synchronize its parent again. Never remove an occupied
+            // directory or one that has been replaced.
+            if let created, let current = try? metadata(), sameFile(current, created) {
+                _ = withCString { rmdir($0) }
+            }
+            throw error
         }
     }
 
@@ -84,6 +105,15 @@ func check(_ result: Int32) throws {
 
 func unsupported(_ error: SystemError) -> Bool {
     [EINVAL, ENOSYS, ENOTSUP, EOPNOTSUPP].contains(error.code)
+}
+
+func syncDirectory(_ directory: FilePath) throws {
+    let descriptor = directory.withCString { open($0, O_RDONLY | O_DIRECTORY) }
+    guard descriptor >= 0 else { throw SystemError() }
+    defer { close(descriptor) }
+    do {
+        try check(fsync(descriptor))
+    } catch let error as SystemError where unsupported(error) {}
 }
 
 func sameFile(_ first: stat, _ second: stat) -> Bool {

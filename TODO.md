@@ -27,17 +27,18 @@ first stable release.
 
 ## Medium priority
 
-- [ ] **Sync newly created destination directories.**
-  [FilePath.swift](Sources/DirrinseCore/FilePath.swift#L52) creates the
-  destination directory hierarchy, and
-  [Move.swift](Sources/DirrinseCore/Move.swift) syncs the final bucket
-  before deleting the source. The parent directories containing newly
-  created directory entries also need synchronization. Otherwise, a system
-  crash could lose the destination hierarchy after source deletion.
+- [x] **Sync newly created destination directories.**
+  Previously, [FilePath.swift](Sources/DirrinseCore/FilePath.swift) created
+  the destination directory hierarchy without syncing the containing
+  directories. A system crash could lose the hierarchy after the source was
+  deleted despite the final sync in [Move.swift](Sources/DirrinseCore/Move.swift).
 
-  Ensure each newly created directory entry is durable before removing the
-  source. Propagate sync failures on filesystems that support directory
-  synchronization and retain the existing handling of unsupported operations.
+  Fixed by syncing each newly created directory entry in its parent before
+  proceeding with the move. Sync failures abort directory creation and
+  roll back an empty directory when safe, allowing a retry to sync the
+  entry again. Unsupported directory-sync operations retain their existing
+  handling. Regression tests cover nested directories, repeated slashes,
+  parent synchronization order, and retry after an injected sync failure.
 
 - [ ] **Run the interrupted-copy test in CI.**
   [Tests/Conformance/run.sh](Tests/Conformance/run.sh#L190) contains an

@@ -156,15 +156,6 @@ func copyContents(input: Int32, output: Int32) throws {
     }
 }
 
-private func syncDirectory(_ directory: FilePath) throws {
-    let descriptor = directory.withCString { open($0, O_RDONLY) }
-    guard descriptor >= 0 else { throw SystemError() }
-    defer { close(descriptor) }
-    do {
-        try check(fsync(descriptor))
-    } catch let error as SystemError where unsupported(error) {}
-}
-
 private func removeIfSame(_ path: FilePath, _ info: stat) {
     if let current = try? path.metadata(), sameFile(current, info) {
         try? path.remove()
