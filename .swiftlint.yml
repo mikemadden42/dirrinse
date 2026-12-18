@@ -1,0 +1,12 @@
+# Lint only the package's own code, not generated build output
+included:
+  - Sources
+  - Tests
+  - Package.swift
+excluded:
+  - .build
+
+disabled_rules:
+  # SwiftFormat adds trailing commas to multi-line literals; keep the two tools
+  # from fighting over them
+  - trailing_comma
