@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install lint and formatting tools
+        run: brew install swiftlint swiftformat
+
+      - name: SwiftLint
+        run: swiftlint lint --strict --no-cache
+
+      - name: SwiftFormat
+        run: swiftformat Sources Tests Package.swift --lint --cache ignore
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Test
+        run: swift test
+
+      - name: Build release binary
+        run: swift build -c release
+
+      - name: Create exFAT RAM disk
+        if: runner.os == 'macOS'
+        run: |
+          dev=$(hdiutil attach -nomount ram://2457600 | awk '{print $1}')
+          diskutil erasevolume ExFAT DIRRINSE "$dev"
+          echo "DIRRINSE_OTHERFS=/Volumes/DIRRINSE" >> "$GITHUB_ENV"
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          bin="$(swift build -c release --show-bin-path)/dr"
+          "$bin" --help
+          status=0
+          "$bin" --bogus 2>/dev/null || status=$?
+          test "$status" -eq 1
+          bash Tests/Conformance/run.sh "$bin"
+
+  universal:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build universal binary
+        run: swift build -c release --arch arm64 --arch x86_64
+
+      - name: Check architectures
+        run: |
+          bin="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/dr"
+          lipo -info "$bin"
+          archs=$(lipo -archs "$bin")
+          printf '%s\n' "$archs" | tr ' ' '\n' | grep -qx arm64
+          printf '%s\n' "$archs" | tr ' ' '\n' | grep -qx x86_64
+          "$bin" --help
