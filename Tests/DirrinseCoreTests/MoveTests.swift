@@ -31,4 +31,57 @@ struct MoveTests {
         #expect(try Data(contentsOf: destination) == contents)
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["b.txt"])
     }
+
+    @Test(arguments: [false, true])
+    func modifiedSourceIsPreserved(append: Bool) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("a.txt")
+        let destination = directory.appendingPathComponent("b.txt")
+        let original = Data("original".utf8)
+        let modification = Data("modified".utf8)
+        try original.write(to: source)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_000_000)],
+            ofItemAtPath: source.path
+        )
+
+        #expect(throws: SourceChangedError.self) {
+            try copyThenDelete(FilePath(source.path), to: FilePath(destination.path)) { input, output in
+                try copyContents(input: input, output: output)
+                // Change the same inode after its original bytes have been copied.
+                let writer = try FileHandle(forWritingTo: source)
+                defer { try? writer.close() }
+                if append {
+                    try writer.seekToEnd()
+                }
+                try writer.write(contentsOf: modification)
+                try writer.synchronize()
+            }
+        }
+        #expect(try Data(contentsOf: source) == (append ? original + modification : modification))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["a.txt"])
+    }
+
+    @Test func replacedSourceKeepsBothFiles() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("a.txt")
+        let destination = directory.appendingPathComponent("b.txt")
+        let original = Data("original".utf8)
+        let replacement = Data("replacement".utf8)
+        try original.write(to: source)
+
+        #expect(throws: SourceChangedError.self) {
+            try copyThenDelete(FilePath(source.path), to: FilePath(destination.path)) { input, output in
+                try copyContents(input: input, output: output)
+                try replacement.write(to: source, options: .atomic)
+            }
+        }
+        #expect(try Data(contentsOf: source) == replacement)
+        #expect(try Data(contentsOf: destination) == original)
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: directory.path)) == ["a.txt", "b.txt"])
+    }
 }

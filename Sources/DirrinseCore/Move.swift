@@ -51,7 +51,15 @@ func renameExclusively(_ source: FilePath, to destination: FilePath) throws {
     }
 }
 
-func copyThenDelete(_ source: FilePath, to destination: FilePath) throws {
+struct SourceChangedError: Error, CustomStringConvertible {
+    var description: String { "source changed during move" }
+}
+
+func copyThenDelete(
+    _ source: FilePath,
+    to destination: FilePath,
+    copy: (Int32, Int32) throws -> Void = copyContents
+) throws {
     let input = source.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
     guard input >= 0 else { throw SystemError() }
     defer { close(input) }
@@ -67,7 +75,12 @@ func copyThenDelete(_ source: FilePath, to destination: FilePath) throws {
     guard output >= 0 else { throw SystemError() }
     defer { try? temporary.remove() }
 
-    let placed = try writeCopy(input: input, output: output, original: original)
+    let placed = try writeCopy(input: input, output: output, original: original, copy: copy)
+    // If the source path has been replaced or removed, keep the completed copy:
+    // it may be the only surviving copy of the original file.
+    if let current = try? source.metadata(), sameFile(current, original) {
+        guard sameFileVersion(current, original) else { throw SourceChangedError() }
+    }
     try renameExclusively(temporary, to: destination)
 
     do {
@@ -78,7 +91,11 @@ func copyThenDelete(_ source: FilePath, to destination: FilePath) throws {
     }
 
     guard let current = try? source.metadata(), sameFile(current, original) else {
-        throw SystemError(ESTALE)
+        throw SourceChangedError()
+    }
+    guard sameFileVersion(current, original) else {
+        removeIfSame(destination, placed)
+        throw SourceChangedError()
     }
     do {
         try source.remove()
@@ -90,11 +107,16 @@ func copyThenDelete(_ source: FilePath, to destination: FilePath) throws {
     }
 }
 
-private func writeCopy(input: Int32, output: Int32, original: stat) throws -> stat {
+private func writeCopy(
+    input: Int32,
+    output: Int32,
+    original: stat,
+    copy: (Int32, Int32) throws -> Void
+) throws -> stat {
     var closed = false
     defer { if !closed { close(output) } }
     try check(fchmod(output, original.st_mode & 0o777))
-    try copyContents(input: input, output: output)
+    try copy(input, output)
     #if canImport(Darwin)
         let times = [original.st_atimespec, original.st_mtimespec]
     #else
@@ -110,7 +132,7 @@ private func writeCopy(input: Int32, output: Int32, original: stat) throws -> st
     return info
 }
 
-private func copyContents(input: Int32, output: Int32) throws {
+func copyContents(input: Int32, output: Int32) throws {
     var buffer = [UInt8](repeating: 0, count: 128 * 1024)
     while true {
         let count = buffer.withUnsafeMutableBytes { read(input, $0.baseAddress, $0.count) }
