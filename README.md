@@ -42,6 +42,12 @@ An interrupted copy may leave a hidden `.dr-*.tmp` file that can be removed.
 If source deletion fails, the destination copy is removed when both paths
 still refer to the original files.
 
+Finish writing files before organizing them. For cross-filesystem moves,
+`dr` checks the source file's size, modification time and change time after
+copying and again before deleting it. If a modification is detected, the
+move fails, keeping the source and removing the stale copy when safe.
+There is still a race between checking the source and unlinking it.
+
 ## Building and testing
 
 Requires Swift 6.0 or newer. Supports macOS 12 and newer and Linux.

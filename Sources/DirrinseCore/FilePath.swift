@@ -89,3 +89,24 @@ func unsupported(_ error: SystemError) -> Bool {
 func sameFile(_ first: stat, _ second: stat) -> Bool {
     first.st_dev == second.st_dev && first.st_ino == second.st_ino
 }
+
+/// Compare metadata that can detect writes and truncation. Reading a file can
+/// change its access time, so access time is deliberately excluded.
+func sameFileVersion(_ first: stat, _ second: stat) -> Bool {
+    #if canImport(Darwin)
+        let firstModified = first.st_mtimespec
+        let secondModified = second.st_mtimespec
+        let firstChanged = first.st_ctimespec
+        let secondChanged = second.st_ctimespec
+    #else
+        let firstModified = first.st_mtim
+        let secondModified = second.st_mtim
+        let firstChanged = first.st_ctim
+        let secondChanged = second.st_ctim
+    #endif
+    return first.st_size == second.st_size &&
+        firstModified.tv_sec == secondModified.tv_sec &&
+        firstModified.tv_nsec == secondModified.tv_nsec &&
+        firstChanged.tv_sec == secondChanged.tv_sec &&
+        firstChanged.tv_nsec == secondChanged.tv_nsec
+}
