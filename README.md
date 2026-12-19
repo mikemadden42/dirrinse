@@ -34,9 +34,12 @@ where exclusive rename is unavailable. On filesystems supporting neither
 (such as FAT/exFAT), the fallback checks for an existing destination before
 renaming, so concurrent creation of the same destination can race the check.
 
-Cross-filesystem moves copy to a hidden temporary file in the destination
-directory, sync it, rename it into place, sync the directory, and delete the
-source. Permission bits and timestamps are preserved where supported.
+Each newly created destination directory is synced in its parent directory
+before files are moved. Cross-filesystem moves copy to a hidden temporary
+file in the destination directory, sync it, rename it into place, sync the
+directory, and delete the source. Directory synchronization is performed
+where the filesystem supports it. Permission bits and timestamps are
+preserved where supported.
 Ownership, ACLs, extended attributes and special permission bits are dropped.
 An interrupted copy may leave a hidden `.dr-*.tmp` file that can be removed.
 If source deletion fails, the destination copy is removed when both paths
