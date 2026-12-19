@@ -1,61 +1,52 @@
 # dirrinse TODO
 
-Review of commit `6bcb5e3`. Address the data-integrity findings before the
-first stable release.
+Review of commit `2756b55`. The data-integrity findings from the previous
+review (`6bcb5e3`) are fixed; see the git history for details.
 
 ## High priority
 
-- [x] **Detect source modifications during cross-filesystem moves.**
-  Previously, in [Move.swift](Sources/DirrinseCore/Move.swift), the check before
-  deleting the source compares only its device and inode. A file that is
-  still being written can change without changing its identity, so the
-  destination may contain stale or inconsistent data.
-
-  Confirmed with a 256 MiB temporary source file using the existing
-  `copyThenDelete` routine. After at least 8 MiB had been copied, the
-  beginning of the source was overwritten and synced. The copy succeeded
-  and removed the source, but the destination still contained the original
-  bytes.
-
-  Fixed by comparing the source's size, modification time and change time
-  after copying and again before unlinking. A detected modification preserves
-  the source, removes the stale copy when safe, and reports a failure.
-  The README documents the remaining race with concurrent writers. Regression
-  tests cover same-size overwrites, appends, and replacement of the source.
-  Repeating the 256 MiB reproduction now reports a failure, preserves the
-  source's modified contents and leaves no destination or temporary file.
+- [ ] **Test the chmod fallback on a real FAT filesystem in CI.**
+  [Move.swift](Sources/DirrinseCore/Move.swift) now ignores `EPERM` and
+  unsupported errors from `fchmod`, so cross-filesystem copies succeed on
+  filesystems without permission bits, such as Linux vfat mounted without
+  `quiet`. The unit tests only inject the error. Add a step to
+  [ci.yml](.github/workflows/ci.yml) on Linux that creates a small FAT image
+  (`mkfs.vfat`), loop-mounts it without `quiet`, and runs the conformance
+  suite's cross-filesystem cases against it.
 
 ## Medium priority
 
-- [x] **Sync newly created destination directories.**
-  Previously, [FilePath.swift](Sources/DirrinseCore/FilePath.swift) created
-  the destination directory hierarchy without syncing the containing
-  directories. A system crash could lose the hierarchy after the source was
-  deleted despite the final sync in [Move.swift](Sources/DirrinseCore/Move.swift).
+- [ ] **Avoid following symlinks in the hard-link fallback.**
+  In [Move.swift](Sources/DirrinseCore/Move.swift), `renameExclusively` falls
+  back to `link()`, which follows symlinks on macOS (Linux does not). If the
+  source is replaced with a symlink between the regular-file check and the
+  link, the symlink's target would be linked instead. Use
+  `linkat(AT_FDCWD, src, AT_FDCWD, dst, 0)`, which never follows symlinks on
+  either platform.
 
-  Fixed by syncing each newly created directory entry in its parent before
-  proceeding with the move. Sync failures abort directory creation and
-  roll back an empty directory when safe, allowing a retry to sync the
-  entry again. Unsupported directory-sync operations retain their existing
-  handling. Regression tests cover nested directories, repeated slashes,
-  parent synchronization order, and retry after an injected sync failure.
+## Low priority
 
-- [x] **Run the interrupted-copy test in CI.**
-  [ci.yml](.github/workflows/ci.yml) enables `DIRRINSE_HEAVY_TESTS=1` on
-  macOS and Linux, using an exFAT RAM disk and a dedicated 1 GiB tmpfs,
-  respectively. [Tests/Conformance/run.sh](Tests/Conformance/run.sh) requires
-  a second filesystem with at least 640 MiB of free space, observes the
-  temporary copy, verifies that the process received SIGTERM, and checks
-  that either the destination is complete or the source remains intact.
-  The enabled test fails if it cannot run or interrupt the copy. Verified on
-  a disposable macOS exFAT RAM disk, with 57 conformance checks passing.
+- [ ] **Use faster copy primitives for cross-filesystem moves.**
+  `copyContents` uses a plain read/write loop with a 128 KiB buffer.
+  `copy_file_range` on Linux and `fcopyfile` on macOS would speed up large
+  copies. Keep the read/write loop as a fallback for unsupported cases.
 
-## Review verification
+- [ ] **Support musl for static Linux builds.**
+  The sources assume glibc: `import Glibc`, and `RENAME_NOREPLACE` from
+  `<fcntl.h>` in [rename.c](Sources/DirrinsePOSIX/rename.c). Add
+  `canImport(Musl)` branches and a fallback definition of `RENAME_NOREPLACE`
+  so the Swift static Linux SDK can build `dr`.
 
-- Nine Swift unit tests passed after the directory-sync fix.
-- All 45 locally applicable conformance tests passed.
-- SwiftLint and SwiftFormat passed.
-- The concurrent-source-modification failure was reproduced using the actual
-  copy routine in an isolated temporary directory.
-- The full macOS cross-filesystem conformance suite passed 57 checks,
-  including the interrupted-copy test. Linux verification is pending CI.
+## Completed
+
+- [x] Detect source modifications during cross-filesystem moves.
+- [x] Sync newly created destination directories.
+- [x] Run the interrupted-copy test in CI.
+- [x] Report entries whose metadata cannot be read instead of silently
+  skipping them (previously exited 0 when the source directory was listable
+  but not searchable).
+- [x] Continue cross-filesystem copies when the destination refuses `chmod`.
+
+## Release
+
+Once the high-priority item is done, tag a first stable release (`v1.0.0`).
