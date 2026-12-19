@@ -330,6 +330,22 @@ else
     skip "read-only source dir (running as root)"
 fi
 
+# --- source dir listable but not searchable: files are reported, not skipped ---
+if [[ $(id -u) -ne 0 ]]; then
+    src="$work/unsearchable"
+    mkdir -p "$src/in"
+    touch "$src/in/a.txt"
+    chmod 644 "$src/in"
+    ( cd "$src"; "$DIRRINSE" in out >/dev/null 2>err; echo $? > rc )
+    chmod 755 "$src/in"
+    [[ "$(cat "$src/rc")" == 1 ]] && ok "unsearchable source exits 1" || no "unsearchable source exits 1"
+    grep -q "^dr: cannot access 'in/a.txt'" "$src/err" \
+        && ok "unsearchable source reported" || no "unsearchable source reported"
+    assert_file "$src/in/a.txt" "unsearchable source keeps files"
+else
+    skip "unsearchable source dir (running as root)"
+fi
+
 # --- stdout write errors are detected ---
 if [[ -w /dev/full ]]; then
     src="$work/full"

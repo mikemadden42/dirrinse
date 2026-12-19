@@ -77,7 +77,16 @@ private struct MoveError: Error, CustomStringConvertible {
 private func process(_ name: FilePath, source: FilePath, destination: FilePath) throws -> [UInt8]? {
     guard name.bytes.first != 46, let ext = name.fileExtension else { return nil }
     let input = source.appending(name)
-    guard let info = try? input.metadata(), info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return nil }
+    let info: stat
+    do {
+        info = try input.metadata()
+    } catch let error as SystemError where error.code == ENOENT {
+        // The entry was removed after the directory was read.
+        return nil
+    } catch {
+        throw MoveError(description: "cannot access '\(input)': \(error)")
+    }
+    guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return nil }
 
     let bucket = destination.appending(ext)
     let output = bucket.appending(name)
