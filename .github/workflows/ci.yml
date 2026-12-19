@@ -45,8 +45,17 @@ jobs:
           diskutil erasevolume ExFAT DIRRINSE "$dev"
           echo "DIRRINSE_OTHERFS=/Volumes/DIRRINSE" >> "$GITHUB_ENV"
 
+      - name: Create Linux tmpfs
+        if: runner.os == 'Linux'
+        run: |
+          mount_dir=$(mktemp -d "$RUNNER_TEMP/dirrinse-otherfs.XXXXXX")
+          sudo mount -t tmpfs -o "size=1G,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs "$mount_dir"
+          echo "DIRRINSE_OTHERFS=$mount_dir" >> "$GITHUB_ENV"
+
       - name: Smoke test
         shell: bash
+        env:
+          DIRRINSE_HEAVY_TESTS: '1'
         run: |
           bin="$(swift build -c release --show-bin-path)/dr"
           "$bin" --help
@@ -54,6 +63,12 @@ jobs:
           "$bin" --bogus 2>/dev/null || status=$?
           test "$status" -eq 1
           bash Tests/Conformance/run.sh "$bin"
+
+      - name: Unmount Linux tmpfs
+        if: always() && runner.os == 'Linux' && env.DIRRINSE_OTHERFS != ''
+        run: |
+          sudo umount "$DIRRINSE_OTHERFS"
+          rmdir "$DIRRINSE_OTHERFS"
 
   universal:
     runs-on: macos-latest

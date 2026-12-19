@@ -7,8 +7,8 @@
 #
 # Environment:
 #   DIRRINSE_OTHERFS      writable directory on another filesystem for the
-#                      cross-filesystem cases (default: probe a few candidates)
-#   DIRRINSE_HEAVY_TESTS  set to 1 to run the 512 MiB interrupted-copy case
+#                        cross-filesystem cases (default: probe a few candidates)
+#   DIRRINSE_HEAVY_TESTS  set to 1 to require the 512 MiB interrupted-copy case
 
 set -u
 
@@ -59,6 +59,56 @@ assert_symlink() {
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Require enough room for the entire copy, even if it is interrupted late.
+interrupted_copy() {
+    local src="$1" dst="$2"
+    local available sum pid rc started=0
+    available=$(df -Pk "$dst" | awk 'NR == 2 {print $4}')
+    if [[ ! "$available" =~ ^[0-9]+$ ]] || (( available < 655360 )); then
+        no "EXDEV interrupted copy requires 640 MiB of free destination space"
+        return
+    fi
+
+    if ! mkdir -p "$src" || ! head -c 536870912 /dev/urandom > "$src/big.bin" ||
+        ! sum=$(cksum < "$src/big.bin"); then
+        no "EXDEV interrupted copy could not prepare the source"
+        return
+    fi
+    "$DIRRINSE" "$src" "$dst" >"$work/interrupted.log" 2>&1 &
+    pid=$!
+    for _ in $(seq 500); do
+        if compgen -G "$dst/bin/.dr-*.tmp" >/dev/null; then
+            started=1
+            break
+        fi
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.01
+    done
+    # TERM, not INT: non-interactive bash starts background jobs ignoring SIGINT.
+    kill -TERM "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null; rc=$?
+    if [[ "$started" == 1 && "$rc" == 143 ]]; then
+        ok "EXDEV copy was interrupted"
+    else
+        no "EXDEV copy was not interrupted (temporary observed: $started, exit: $rc)"
+        cat "$work/interrupted.log"
+    fi
+
+    if [[ -e "$dst/bin/big.bin" ]]; then
+        if [[ "$(cksum < "$dst/bin/big.bin")" == "$sum" ]]; then
+            ok "EXDEV interrupted: destination complete"
+        else
+            no "EXDEV interrupted: destination truncated"
+        fi
+    else
+        if [[ "$(cksum < "$src/big.bin" 2>/dev/null)" == "$sum" ]]; then
+            ok "EXDEV interrupted: no destination, source intact"
+        else
+            no "EXDEV interrupted: no destination and source damaged"
+        fi
+    fi
+}
+
 # --- core: bucketing, dotfile / extensionless / symlink skipping ---
 src="$work/core"
 mkdir -p "$src"
@@ -107,9 +157,14 @@ fi
 
 # --- cross-filesystem move (EXDEV fallback) ---
 # Needs a writable directory on a different filesystem; /dev/shm is the usual
-# candidate on Linux. Skipped when no second filesystem is available.
+# candidate on Linux. Heavy tests require that a second filesystem is available.
 otherfs=""
-for cand in "${DIRRINSE_OTHERFS:-}" /dev/shm /run/user/"$(id -u)" /Volumes/RAMDisk "${TMPDIR:-}"; do
+if [[ -n "${DIRRINSE_OTHERFS:-}" ]]; then
+    candidates=("$DIRRINSE_OTHERFS")
+else
+    candidates=(/dev/shm /run/user/"$(id -u)" /Volumes/RAMDisk "${TMPDIR:-}")
+fi
+for cand in "${candidates[@]}"; do
     [[ -n "$cand" ]] || continue
     if [[ -d "$cand" && -w "$cand" && "$(stat_dev "$cand")" != "$(stat_dev "$work")" ]]; then
         otherfs="$cand"; break
@@ -117,7 +172,10 @@ for cand in "${DIRRINSE_OTHERFS:-}" /dev/shm /run/user/"$(id -u)" /Volumes/RAMDi
 done
 if [[ -n "$otherfs" ]]; then
     src="$work/xdev"
-    dst=$(mktemp -d "$otherfs/dr.XXXXXX")
+    if ! dst=$(mktemp -d "$otherfs/dr.XXXXXX"); then
+        no "EXDEV could not create a destination directory"
+        exit 1
+    fi
     mkdir -p "$src"
     ( cd "$src"; printf 'payload\n' > move.bin; chmod 640 move.bin
       touch shared.dat; chmod 666 shared.dat
@@ -188,33 +246,13 @@ if [[ -n "$otherfs" ]]; then
     # mid-copy. 512 MiB keeps the copy running long enough; opt-in because of
     # the size.
     if [[ "${DIRRINSE_HEAVY_TESTS:-}" == 1 ]]; then
-        src="$work/xdev-int"
-        mkdir -p "$src"
-        head -c 536870912 /dev/urandom > "$src/big.bin"
-        sum=$(cksum < "$src/big.bin")
-        "$DIRRINSE" "$src" "$dst" >/dev/null 2>&1 &
-        pid=$!
-        for _ in $(seq 500); do
-            compgen -G "$dst/bin/.dr-*.tmp" >/dev/null && break
-            kill -0 "$pid" 2>/dev/null || break
-            sleep 0.01
-        done
-        # TERM, not INT: non-interactive bash starts background jobs ignoring SIGINT.
-        kill -TERM "$pid" 2>/dev/null
-        wait "$pid" 2>/dev/null
-        if [[ -e "$dst/bin/big.bin" ]]; then
-            [[ "$(cksum < "$dst/bin/big.bin")" == "$sum" ]] \
-                && ok "EXDEV interrupted: destination complete" \
-                || no "EXDEV interrupted: destination truncated"
-        else
-            [[ "$(cksum < "$src/big.bin" 2>/dev/null)" == "$sum" ]] \
-                && ok "EXDEV interrupted: no destination, source intact" \
-                || no "EXDEV interrupted: no destination and source damaged"
-        fi
+        interrupted_copy "$work/xdev-int" "$dst"
     else
         skip "EXDEV interrupted copy (set DIRRINSE_HEAVY_TESTS=1)"
     fi
     rm -rf "$dst"
+elif [[ "${DIRRINSE_HEAVY_TESTS:-}" == 1 ]]; then
+    no "EXDEV interrupted copy requires a writable directory on another filesystem"
 else
     skip "EXDEV cross-filesystem move (no second filesystem available)"
 fi

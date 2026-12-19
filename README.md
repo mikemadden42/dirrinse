@@ -70,9 +70,12 @@ swift build -c release --arch arm64 --arch x86_64
 ```
 
 CI runs SwiftLint, SwiftFormat, tests and release builds on macOS and Linux,
-and verifies both architectures of the macOS universal binary.
+and verifies both architectures of the macOS universal binary. CI runs the
+512 MiB interrupted-copy test on an exFAT RAM disk on macOS and a dedicated
+tmpfs on Linux.
 
 The conformance suite probes for another filesystem. Set
 `DIRRINSE_OTHERFS` to a writable directory on a different filesystem to
 exercise cross-filesystem moves, and `DIRRINSE_HEAVY_TESTS=1` to enable the
-512 MiB interrupted-copy test.
+512 MiB interrupted-copy test. The interrupted-copy test requires a second
+filesystem with at least 640 MiB of free space and fails if it cannot run.

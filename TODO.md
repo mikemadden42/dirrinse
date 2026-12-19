@@ -40,20 +40,22 @@ first stable release.
   handling. Regression tests cover nested directories, repeated slashes,
   parent synchronization order, and retry after an injected sync failure.
 
-- [ ] **Run the interrupted-copy test in CI.**
-  [Tests/Conformance/run.sh](Tests/Conformance/run.sh#L190) contains an
-  opt-in 512 MiB interrupted-copy test, but
-  [ci.yml](.github/workflows/ci.yml#L48) does not enable it.
-
-  Set `DIRRINSE_HEAVY_TESTS=1` for suitable CI runners, ensure the secondary
-  filesystem has sufficient free space, and verify that interrupted copies
-  leave either a complete destination or an intact source.
+- [x] **Run the interrupted-copy test in CI.**
+  [ci.yml](.github/workflows/ci.yml) enables `DIRRINSE_HEAVY_TESTS=1` on
+  macOS and Linux, using an exFAT RAM disk and a dedicated 1 GiB tmpfs,
+  respectively. [Tests/Conformance/run.sh](Tests/Conformance/run.sh) requires
+  a second filesystem with at least 640 MiB of free space, observes the
+  temporary copy, verifies that the process received SIGTERM, and checks
+  that either the destination is complete or the source remains intact.
+  The enabled test fails if it cannot run or interrupt the copy. Verified on
+  a disposable macOS exFAT RAM disk, with 57 conformance checks passing.
 
 ## Review verification
 
-- Five Swift unit tests passed.
+- Nine Swift unit tests passed after the directory-sync fix.
 - All 45 locally applicable conformance tests passed.
 - SwiftLint and SwiftFormat passed.
 - The concurrent-source-modification failure was reproduced using the actual
   copy routine in an isolated temporary directory.
-- Linux and actual cross-filesystem behavior were not verified locally.
+- The full macOS cross-filesystem conformance suite passed 57 checks,
+  including the interrupted-copy test. Linux verification is pending CI.
