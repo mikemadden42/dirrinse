@@ -1,6 +1,11 @@
 @testable import DirrinseCore
 import Foundation
 import Testing
+#if canImport(Darwin)
+    import Darwin
+#else
+    import Glibc
+#endif
 
 struct MoveTests {
     @Test func exclusiveMovePreservesExistingDestination() throws {
@@ -30,6 +35,45 @@ struct MoveTests {
         #expect(!FileManager.default.fileExists(atPath: source.path))
         #expect(try Data(contentsOf: destination) == contents)
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["b.txt"])
+    }
+
+    @Test(arguments: [EPERM, ENOTSUP])
+    func unsupportedPermissionsDoNotPreventCopy(code: Int32) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("a.txt")
+        let destination = directory.appendingPathComponent("b.txt")
+        let contents = Data("contents".utf8)
+        try contents.write(to: source)
+
+        // Simulate a filesystem such as Linux vfat that refuses chmod.
+        try copyThenDelete(FilePath(source.path), to: FilePath(destination.path), setMode: { _, _ in
+            errno = code
+            return -1
+        })
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+        #expect(try Data(contentsOf: destination) == contents)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["b.txt"])
+    }
+
+    @Test func permissionErrorsOtherThanUnsupportedFailTheCopy() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = directory.appendingPathComponent("a.txt")
+        let destination = directory.appendingPathComponent("b.txt")
+        let contents = Data("contents".utf8)
+        try contents.write(to: source)
+
+        #expect(throws: SystemError.self) {
+            try copyThenDelete(FilePath(source.path), to: FilePath(destination.path), setMode: { _, _ in
+                errno = EIO
+                return -1
+            })
+        }
+        #expect(try Data(contentsOf: source) == contents)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == ["a.txt"])
     }
 
     @Test(arguments: [false, true])

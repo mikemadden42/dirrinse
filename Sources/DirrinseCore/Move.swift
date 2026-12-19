@@ -58,7 +58,8 @@ struct SourceChangedError: Error, CustomStringConvertible {
 func copyThenDelete(
     _ source: FilePath,
     to destination: FilePath,
-    copy: (Int32, Int32) throws -> Void = copyContents
+    copy: (Int32, Int32) throws -> Void = copyContents,
+    setMode: (Int32, mode_t) -> Int32 = fchmod
 ) throws {
     let input = source.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
     guard input >= 0 else { throw SystemError() }
@@ -75,7 +76,7 @@ func copyThenDelete(
     guard output >= 0 else { throw SystemError() }
     defer { try? temporary.remove() }
 
-    let placed = try writeCopy(input: input, output: output, original: original, copy: copy)
+    let placed = try writeCopy(input: input, output: output, original: original, copy: copy, setMode: setMode)
     // If the source path has been replaced or removed, keep the completed copy:
     // it may be the only surviving copy of the original file.
     if let current = try? source.metadata(), sameFile(current, original) {
@@ -111,11 +112,18 @@ private func writeCopy(
     input: Int32,
     output: Int32,
     original: stat,
-    copy: (Int32, Int32) throws -> Void
+    copy: (Int32, Int32) throws -> Void,
+    setMode: (Int32, mode_t) -> Int32
 ) throws -> stat {
     var closed = false
     defer { if !closed { close(output) } }
-    try check(fchmod(output, original.st_mode & 0o777))
+    do {
+        try check(setMode(output, original.st_mode & 0o777))
+    } catch let error as SystemError where error.code == EPERM || unsupported(error) {
+        // Filesystems without permission bits, such as Linux vfat mounted
+        // without "quiet" and some network filesystems, refuse chmod.
+        // Permission bits are preserved only where supported.
+    }
     try copy(input, output)
     #if canImport(Darwin)
         let times = [original.st_atimespec, original.st_mtimespec]
